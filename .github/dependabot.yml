@@ -14,14 +14,3 @@ updates:
         update-types:
           - "minor"
           - "patch"
-
-  # notehub-go is generated from the Notehub OpenAPI spec and releases a new version
-  # with each spec update, so check for one daily. Only it: other modules stay as they are.
-  - package-ecosystem: "gomod"
-    directory: "/"
-    schedule:
-      interval: "daily"
-    allow:
-      - dependency-name: "github.com/blues/notehub-go"
-    commit-message:
-      prefix: "chore(deps)"
