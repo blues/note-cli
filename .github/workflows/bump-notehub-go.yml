@@ -1,0 +1,141 @@
+name: Bump notehub-go
+
+# Opens a PR that moves note-cli to a newer notehub-go, the SDK generated from the
+# Notehub OpenAPI spec. notehub-go's release workflow starts this one as soon as it
+# publishes a version; the daily run catches any version that start missed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The notehub-go version, such as v0.0.11. Empty means the latest."
+        required: false
+        type: string
+  schedule:
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  MODULE: github.com/blues/notehub-go
+
+jobs:
+  bump:
+    name: Bump notehub-go
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+          cache-dependency-path: |
+            go.sum
+            lib/go.sum
+
+      # The version comes from whoever started the run, so it is checked before use
+      - name: Choose the version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          current=$(go list -m -f '{{.Version}}' "$MODULE")
+          wanted=${REQUESTED:-$(go list -m -f '{{.Version}}' "$MODULE@latest")}
+          if ! [[ "$wanted" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$wanted' isn't a version such as v0.0.11."
+            exit 1
+          fi
+          newest=$(printf '%s\n%s\n' "$current" "$wanted" | sort -V | tail -n 1)
+          if [ "$wanted" = "$current" ] || [ "$newest" != "$wanted" ]; then
+            echo "note-cli already uses $current, so $wanted needs nothing."
+            exit 0
+          fi
+          if git ls-remote --exit-code --heads origin "notehub-go-$wanted" > /dev/null; then
+            echo "The branch notehub-go-$wanted exists already, so its PR is open or was closed."
+            exit 0
+          fi
+          {
+            echo "current=$current"
+            echo "wanted=$wanted"
+          } >> "$GITHUB_OUTPUT"
+
+      # A version tagged moments ago may take a little while to reach the module proxy
+      - name: Update go.mod
+        if: steps.version.outputs.wanted != ''
+        env:
+          WANTED: ${{ steps.version.outputs.wanted }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if go get "$MODULE@$WANTED"; then
+              break
+            fi
+            if [ "$attempt" = 5 ]; then
+              exit 1
+            fi
+            sleep 30
+          done
+          go mod tidy
+
+      # The same checks as the audit workflow, which doesn't run on a PR this workflow
+      # opens: a PR opened with GITHUB_TOKEN starts no workflows
+      - name: Check the build
+        id: check
+        if: steps.version.outputs.wanted != ''
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          go mod verify
+          go -C lib mod verify
+          go build -v ./...
+          go vet ./...
+          go -C lib vet ./...
+          go test ./...
+          go -C lib test ./...
+
+      - name: Open a PR
+        if: steps.version.outputs.wanted != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.version.outputs.current }}
+          WANTED: ${{ steps.version.outputs.wanted }}
+          CHECK: ${{ steps.check.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          branch="notehub-go-$WANTED"
+          title="chore(deps): bump $MODULE from $CURRENT to $WANTED"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "$title"
+          git push origin "$branch"
+          if [ "$CHECK" = success ]; then
+            result="Build, vet and tests passed with $WANTED."
+          else
+            result="**Build, vet or tests failed with $WANTED**: the new SDK changes something note-cli uses."
+          fi
+          gh pr create --base master --head "$branch" --title "$title" --body-file - <<EOF
+          Moves note-cli to [$MODULE $WANTED](https://$MODULE/releases/tag/$WANTED), generated from the Notehub OpenAPI spec.
+
+          - $result ([run]($RUN_URL))
+          - GitHub doesn't run the audit workflow on a PR that a workflow opened. To run it here, close and reopen this PR.
+          EOF
+
+      - name: Fail when the check failed
+        if: steps.check.outcome == 'failure'
+        run: |
+          echo "::error::The build, vet or tests failed with the new notehub-go; the PR says so."
+          exit 1
