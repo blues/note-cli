@@ -351,6 +351,32 @@ with a request or another action, they apply only to that invocation.
 Put options before the JSON request. Replies use the Notecard's JSON format; check
 both the exit code and any `err` field. A standalone `--` ends option parsing.
 
+## Using with AI coding agents
+
+[AGENTS.md](AGENTS.md) tells AI coding agents how to use these tools:
+connecting to a Notecard, sending requests, signing in to Notehub, and
+mistakes to avoid. These tools are not a dependency of your project, so copy
+`AGENTS.md` into a subfolder of your project, then add this line to your
+project's `AGENTS.md`:
+
+    Before using the notecard or notehub CLI, follow @<path>/AGENTS.md
+
+`<path>` is where you put the copy, relative to the project, such as
+`docs/note-cli`. A path outside the project makes Claude Code ask once for
+approval.
+
+Put a backslash before each space in the path: an unescaped space ends the
+path, and Claude Code skips a path it can't find without saying so.
+
+Claude Code loads the file when the session starts. Codex, Cursor and GitHub
+Copilot see the line as an instruction to read the file. If your project also
+has a `CLAUDE.md`, Claude Code reads it instead of `AGENTS.md`, so make sure it
+contains the line `@AGENTS.md`.
+
+For Notecard API docs and request validation, also connect the
+[Blues Expert MCP](https://dev.blues.io/tools-and-sdks/generative-ai-tools/blues-expert-mcp/)
+and the [Notehub MCP](https://dev.blues.io/tools-and-sdks/generative-ai-tools/notehub-mcp/).
+
 ## Build from source
 
 From the repository root with Go 1.25 or later, build both tools using the published
